@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3D Slope Game - Curved Path</title>
+  <style>
+    body { margin: 0; overflow: hidden; font-family: Arial, sans-serif; background: black; }
+    #ui {
+      position: absolute; top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      color: white; text-align: center;
+    }
+    #scoreboard {
+      position: absolute; top: 10px; left: 50%;
+      transform: translateX(-50%);
+      color: white; font-size: 20px; font-weight: bold;
+    }
+    button {
+      padding: 12px 24px;
+      margin-top: 20px;
+      font-size: 18px;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      background: #1abc9c;
+      color: white;
+    }
+    button:hover { background: #16a085; }
+  </style>
+</head>
+<body>
+  <div id="ui">
+    <h1>3D Slope Game</h1>
+    <button id="playBtn">Play</button>
+  </div>
+  <div id="scoreboard" style="display:none;">
+    Score: <span id="score">0</span> | High Score: <span id="highscore">0</span>
+  </div>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.156.1/build/three.min.js"></script>
+  <script>
+    let scene, camera, renderer, ball, pathPieces = [];
+    let speed = 0.2, speedIncrease = 0.0001; // slower difficulty ramp
+    let leftPressed = false, rightPressed = false, gameRunning = false;
+    let ui = document.getElementById("ui");
+    let score = 0, highScore = 0, scoreInterval;
+    let smoothY = 5; // smoothed vertical camera pos
+
+    function init() {
+      scene = new THREE.Scene();
+      camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+      renderer = new THREE.WebGLRenderer({antialias:true});
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      document.body.appendChild(renderer.domElement);
+
+      // Lighting
+      const light = new THREE.DirectionalLight(0xffffff, 1);
+      light.position.set(5, 10, 5);
+      scene.add(light);
+
+      // Ball
+      const geometry = new THREE.SphereGeometry(0.5, 32, 32);
+      const material = new THREE.MeshStandardMaterial({color: 0xff4444});
+      ball = new THREE.Mesh(geometry, material);
+      ball.position.set(0, 2, 0);
+      scene.add(ball);
+
+      camera.position.set(0, 5, 10);
+      camera.lookAt(ball.position);
+    }
+
+    function generatePath(zStart, length = 30) {
+      let currentX = pathPieces.length > 0 ? pathPieces[pathPieces.length - 1].position.x : 0;
+      let currentY = pathPieces.length > 0 ? pathPieces[pathPieces.length - 1].position.y : -0.25;
+
+      for (let i = 0; i < length; i++) {
+        let geometry = new THREE.BoxGeometry(2, 0.5, 4);
+        let material = new THREE.MeshStandardMaterial({color: 0x4444ff});
+        let piece = new THREE.Mesh(geometry, material);
+
+        // curve left or right randomly
+        currentX += (Math.random() - 0.5) * 2;
+        // ramp up/down sometimes
+        if (Math.random() < 0.2) {
+          currentY += (Math.random() - 0.5) * 0.5;
+        }
+
+        piece.position.set(currentX, currentY, zStart - i * 4);
+        scene.add(piece);
+        pathPieces.push(piece);
+      }
+    }
+
+    function resetGame() {
+      // Remove old path
+      pathPieces.forEach(p => scene.remove(p));
+      pathPieces = [];
+
+      // Reset ball
+      ball.position.set(0, 2, 0);
+      ball.velocity = new THREE.Vector3(0,0,0);
+
+      // Reset score
+      score = 0;
+      document.getElementById("score").textContent = score;
+
+      // Reset speed
+      speed = 0.2;
+
+      // Generate initial path
+      generatePath(0, 60);
+
+      document.getElementById("scoreboard").style.display = "block";
+
+      // Start scoring
+      clearInterval(scoreInterval);
+      scoreInterval = setInterval(() => {
+        if (gameRunning) {
+          score++;
+          document.getElementById("score").textContent = score;
+        }
+      }, 1000);
+
+      gameRunning = true;
+    }
+
+    function animate() {
+      requestAnimationFrame(animate);
+      if (gameRunning) {
+        // Speed scaling
+        speed += speedIncrease;
+
+        // Move ball forward
+        ball.position.z -= speed;
+
+        // Move left/right
+        if (leftPressed) ball.position.x -= 0.1;
+        if (rightPressed) ball.position.x += 0.1;
+
+        // Apply gravity
+        ball.position.y -= 0.1;
+
+        // Collision check with path
+        let onPath = false;
+        for (let piece of pathPieces) {
+          if (
+            Math.abs(ball.position.x - piece.position.x) < 1.1 &&
+            Math.abs(ball.position.z - piece.position.z) < 2 &&
+            Math.abs(ball.position.y - piece.position.y) < 1
+          ) {
+            ball.position.y = piece.position.y + 0.5;
+            onPath = true;
+          }
+        }
+
+        if (!onPath && ball.position.y < -5) {
+          gameOver();
+        }
+
+        // Extend path ahead
+        let lastZ = Math.min(...pathPieces.map(p => p.position.z));
+        if (ball.position.z - lastZ < 80) {
+          generatePath(lastZ - 4, 20);
+        }
+
+        // Remove old pieces behind player
+        pathPieces = pathPieces.filter(piece => {
+          if (piece.position.z > ball.position.z + 20) {
+            scene.remove(piece);
+            return false;
+          }
+          return true;
+        });
+
+        // Camera follow (super smooth Y only)
+        smoothY += (ball.position.y + 5 - smoothY) * 0.02;
+        camera.position.set(ball.position.x, smoothY, ball.position.z + 10);
+        camera.lookAt(ball.position);
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    function gameOver() {
+      gameRunning = false;
+      clearInterval(scoreInterval);
+      if (score > highScore) {
+        highScore = score;
+        document.getElementById("highscore").textContent = highScore;
+      }
+      ui.innerHTML = `<h1>You Died!<br>Score: ${score}</h1><button id="retryBtn">Try Again</button>`;
+      document.getElementById("retryBtn").onclick = () => {
+        ui.innerHTML = "";
+        resetGame();
+      };
+    }
+
+    // Controls
+    window.addEventListener("keydown", e => {
+      if (e.key === "a") leftPressed = true;
+      if (e.key === "d") rightPressed = true;
+    });
+    window.addEventListener("keyup", e => {
+      if (e.key === "a") leftPressed = false;
+      if (e.key === "d") rightPressed = false;
+    });
+
+    document.getElementById("playBtn").onclick = () => {
+      ui.innerHTML = "";
+      resetGame();
+    };
+
+    init();
+    animate();
+  </script>
+</body>
+</html>
